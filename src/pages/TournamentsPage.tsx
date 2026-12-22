@@ -16,6 +16,13 @@ import {
   type Tournament,
 } from '@/net/socialClient'
 import type { TimeControl } from '@/lib/chess/types'
+import {
+  clockLabel,
+  fetchLichessTournaments,
+  formatCountdown,
+  type LichessTournament,
+  type LichessTournamentLists,
+} from '@/net/lichessTournaments'
 
 const TC_PRESETS: { label: string; tc: TimeControl }[] = [
   { label: '1 + 0 Bullet', tc: { type: 'bullet', base: 60_000, inc: 0, label: '1 + 0' } },
@@ -42,6 +49,119 @@ function fmtCountdown(ms: number): string {
   if (d > 0) return `${d}d ${h}h ${m}m`
   if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
   return `${m}:${String(sec).padStart(2, '0')}`
+}
+
+
+/**
+ * Lichess arena tournaments from the public Lichess API, refreshed every
+ * 60s, paused while the tab is hidden, last good data kept on failure.
+ */
+function LichessTournamentsSection() {
+  const [data, setData] = useState<LichessTournamentLists | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
+  const busyRef = useRef(false)
+
+  const load = useCallback(async () => {
+    if (busyRef.current || document.hidden) return
+    busyRef.current = true
+    try {
+      const rows = await fetchLichessTournaments()
+      if (rows) {
+        setData(rows)
+        setFailed(false)
+      } else {
+        setFailed(true)
+      }
+    } finally {
+      busyRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    void load()
+    const id = setInterval(() => void load(), 60_000)
+    const tick = setInterval(() => setNow(Date.now()), 1_000)
+    const onVisible = () => {
+      if (!document.hidden) void load()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(id)
+      clearInterval(tick)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [load])
+
+  const renderCard = (t: LichessTournament, kind: 'started' | 'upcoming' | 'finished') => (
+    <div key={t.id} className="card" style={{ padding: 14 }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+        <b style={{ fontSize: 16 }}>{t.fullName}</b>
+        {kind === 'started' && <span className="live-badge">LIVE</span>}
+        {kind === 'started' && (
+          <span className="arena-countdown">ends in {formatCountdown(t.finishesAt - now)}</span>
+        )}
+        {kind === 'upcoming' && (
+          <span className="arena-countdown">starts in {formatCountdown(t.startsAt - now)}</span>
+        )}
+        {kind === 'finished' && <span className="hint">finished</span>}
+        <span style={{ marginLeft: 'auto' }}>
+          <a
+            className="btn btn-sm btn-primary"
+            href={`https://lichess.org/tournament/${t.id}`}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {kind === 'finished' ? 'View on Lichess' : 'Play on Lichess'}
+          </a>
+        </span>
+      </div>
+      <p className="hint" style={{ margin: '8px 0 0' }}>
+        {t.perfName || t.variantName}
+        {t.variantName !== 'Standard' && t.perfName !== t.variantName ? ` · ${t.variantName}` : ''} ·{' '}
+        {clockLabel(t.clockLimitSec, t.clockIncrementSec)} · {t.minutes} min · {t.rated ? 'Rated' : 'Casual'} ·{' '}
+        {t.nbPlayers} players
+        {t.maxRating !== undefined ? ` · max rating ${t.maxRating}` : ''}
+      </p>
+    </div>
+  )
+
+  const groups: { key: 'started' | 'upcoming' | 'finished'; title: string; items: LichessTournament[] }[] = data
+    ? [
+        { key: 'started', title: 'Started', items: data.started },
+        { key: 'upcoming', title: 'Upcoming', items: data.upcoming },
+        { key: 'finished', title: 'Finished', items: data.finished },
+      ]
+    : []
+
+  return (
+    <section aria-label="Tournaments">
+      <h2 className="arena-section-title">Tournaments</h2>
+      <p className="hint" style={{ marginBottom: 14 }}>
+        Tournaments live from lichess.org. Joining and playing happens on Lichess.
+      </p>
+      {!data &&
+        (failed ? (
+          <p className="hint" role="status">
+            Could not reach Lichess right now. Retrying…
+          </p>
+        ) : (
+          <p className="hint" role="status" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span className="spinner" aria-hidden="true" /> Loading tournaments…
+          </p>
+        ))}
+      {data && failed && <p className="hint">Showing the last update from Lichess. Retrying…</p>}
+      {groups.map(
+        (g) =>
+          g.items.length > 0 && (
+            <section key={g.key} aria-label={`${g.title} tournaments`}>
+              <h3 className="arena-section-title">{g.title}</h3>
+              <div style={{ display: 'grid', gap: 10 }}>{g.items.map((t) => renderCard(t, g.key))}</div>
+            </section>
+          ),
+      )}
+    </section>
+  )
 }
 
 export default function TournamentsPage() {
@@ -292,13 +412,18 @@ export default function TournamentsPage() {
   return (
     <div className="page-narrow">
       <h1 className="page-title">Tournaments</h1>
+      <LichessTournamentsSection />
+
+      <h2 className="arena-section-title" style={{ marginTop: 28 }}>
+        FreeChess arenas
+      </h2>
       <p className="hint" style={{ marginBottom: 14 }}>
         Arena format: play as many games as you like inside the window. Win = 2 points, draw = 1, and a win while on a
         winning streak pays a bonus point. Hit Play and we pair you with another arena player at the arena time control.
         Points are scored from finished games, verified on the server.
       </p>
 
-      {list.length === 0 && <p className="hint">No tournaments yet. Create the first one below.</p>}
+      {list.length === 0 && <p className="hint">No FreeChess arenas yet. Create the first one below.</p>}
       {sections.map(
         (sec) =>
           sec.items.length > 0 && (

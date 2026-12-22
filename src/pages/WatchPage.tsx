@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useRoute } from '@/router'
+import { Link } from '@/router'
 import { Board } from '@/board/Board'
 import { GameClock } from '@/components/Clock'
 import { PlayerStrip } from '@/components/PlayerStrip'
 import { useSettings } from '@/lib/settings'
-import { fetchLiveGames, fetchWatchGame, type LiveGameRow } from '@/net/socialClient'
+import { fetchWatchGame } from '@/net/socialClient'
 import { fetchPlayers, type ServerGame } from '@/net/gameClient'
 import {
   clocksMs,
@@ -67,25 +67,12 @@ function SizedBoard({
   )
 }
 
-function TurnDot({ turn, name }: { turn: string; name: string }) {
-  return (
-    <span className="watch-turn" title={`${name} to move`}>
-      <span className={`side-chip ${turn === 'w' ? 'w' : 'b'}`} />
-      {name} to move
-    </span>
-  )
-}
-
-function gameMeta(g: LiveGameRow): string {
-  return `${g.tc_label} · ${g.rated ? 'Rated' : 'Casual'} · Move ${Math.floor(g.moves_count / 2) + 1}`
-}
-
 function tvPlayerLabel(p: TvPlayer): string {
   return p.title ? `${p.title} ${p.name}` : p.name
 }
 
 /**
- * Lichess TV: top live games from lichess.org, polled politely
+ * Watch: top live games from lichess.org, polled politely
  * (game 3s, channels 30s, one request in flight, paused while hidden).
  * Follows the selected channel to its next game when one ends.
  */
@@ -208,15 +195,16 @@ function LichessTvSection() {
   }
 
   return (
-    <section className="card watch-featured tv-section" aria-label="Lichess TV live games">
+    <section className="card watch-featured tv-section" aria-label="Watch live games">
       <div className="watch-featured-head">
-        {live ? <span className="live-badge">LIVE</span> : <span className="finished-badge">Finished</span>}
-        <b>Lichess TV</b>
+        {game &&
+          (live ? <span className="live-badge">LIVE</span> : <span className="finished-badge">Finished</span>)}
+        <b>Watch</b>
         <span className="hint">Top games live from lichess.org</span>
       </div>
 
       {channels.length > 0 && (
-        <div className="tv-chips" role="tablist" aria-label="Lichess TV channel">
+        <div className="tv-chips" role="tablist" aria-label="Watch channel">
           {channels.map((c) => (
             <button
               key={c.key}
@@ -231,11 +219,16 @@ function LichessTvSection() {
         </div>
       )}
 
-      {!game && (
-        <p className="hint">
-          {failed ? 'Could not reach Lichess right now. Retrying…' : 'Loading the live Lichess game…'}
-        </p>
-      )}
+      {!game &&
+        (failed ? (
+          <p className="hint" role="status">
+            Could not reach Lichess right now. Retrying…
+          </p>
+        ) : (
+          <p className="hint" role="status" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span className="spinner" aria-hidden="true" /> Connecting to live games…
+          </p>
+        ))}
 
       {game && position && (
         <div className="tv-layout">
@@ -247,7 +240,7 @@ function LichessTvSection() {
               max={560}
               orientation={orientation}
               lastMove={position.lastMove}
-              label={`Lichess TV, ${tvPlayerLabel(game.white)} versus ${tvPlayerLabel(game.black)}`}
+              label={`Watch, ${tvPlayerLabel(game.white)} versus ${tvPlayerLabel(game.black)}`}
             />
             {barFor(orientation)}
           </div>
@@ -290,106 +283,13 @@ function LichessTvSection() {
 }
 
 export function WatchPage() {
-  const { navigate } = useRoute()
-  const settings = useSettings()
-  const [games, setGames] = useState<LiveGameRow[]>([])
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    let dead = false
-    const load = async () => {
-      try {
-        const rows = await fetchLiveGames()
-        if (!dead) {
-          setGames(rows)
-          setLoading(false)
-        }
-      } catch {
-        /* keep the previous list on a failed refresh, no flicker */
-        if (!dead) setLoading(false)
-      }
-    }
-    void load()
-    const id = setInterval(() => void load(), 5_000)
-    return () => {
-      dead = true
-      clearInterval(id)
-    }
-  }, [])
-
-  const [featured, ...rest] = games
-
   return (
     <div className="watch-page">
       <h1 className="page-title">Watch</h1>
       <p className="hint" style={{ marginBottom: 14 }}>
-        Live games being played right now, updating every few seconds. Open one to follow it move by move.
+        Top games live from Lichess, updating every few seconds. Pick a channel and follow it move by move.
       </p>
       <LichessTvSection />
-      <h2 className="watch-grid-title">Live on FreeChess</h2>
-      {loading && games.length === 0 && <p className="hint">Loading live games…</p>}
-      {!loading && games.length === 0 && (
-        <div className="card watch-empty">
-          <h3 style={{ margin: '0 0 6px', fontSize: 16 }}>No live games right now</h3>
-          <p className="hint" style={{ margin: '0 0 14px' }}>
-            When someone starts a game it shows up here within seconds. Be the first on the board.
-          </p>
-          <Link to="/play" className="btn btn-primary">
-            Play a game
-          </Link>
-        </div>
-      )}
-
-      {featured && (
-        <section className="card watch-featured" aria-label="Featured live game">
-          <div className="watch-featured-head">
-            <span className="live-badge">LIVE</span>
-            <b>
-              {featured.white_name} vs {featured.black_name}
-            </b>
-            <span className="hint">{gameMeta(featured)}</span>
-            <TurnDot turn={featured.turn} name={featured.turn === 'w' ? featured.white_name : featured.black_name} />
-          </div>
-          <button
-            className="watch-featured-board"
-            onClick={() => navigate(`/watch/${featured.id}`)}
-            aria-label={`Watch ${featured.white_name} versus ${featured.black_name}`}
-          >
-            <SizedBoard
-              fen={featured.fen}
-              pieceSet={settings.pieceSet}
-              max={560}
-              label={`Featured game, ${featured.white_name} versus ${featured.black_name}`}
-            />
-          </button>
-          <div className="watch-featured-foot">
-            <span className="hint">Featured game</span>
-            <button className="btn btn-sm btn-primary" onClick={() => navigate(`/watch/${featured.id}`)}>
-              Watch this game
-            </button>
-          </div>
-        </section>
-      )}
-
-      {rest.length > 0 && (
-        <>
-          <h2 className="watch-grid-title">More live games</h2>
-          <div className="watch-grid">
-            {rest.map((g) => (
-              <button key={g.id} className="card watch-card" onClick={() => navigate(`/watch/${g.id}`)}>
-                <SizedBoard fen={g.fen} pieceSet={settings.pieceSet} label={`${g.white_name} versus ${g.black_name}`} />
-                <span className="watch-card-names">
-                  <span className="side-chip w" /> {g.white_name}
-                  <span className="hint"> vs </span>
-                  <span className="side-chip b" /> {g.black_name}
-                </span>
-                <span className="watch-card-meta">{gameMeta(g)}</span>
-                <TurnDot turn={g.turn} name={g.turn === 'w' ? g.white_name : g.black_name} />
-              </button>
-            ))}
-          </div>
-        </>
-      )}
     </div>
   )
 }
