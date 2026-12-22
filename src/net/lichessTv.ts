@@ -249,3 +249,231 @@ export async function fetchTvGame(gameId: string): Promise<TvGame | null> {
   )
   return json === null ? null : parseGame(json)
 }
+
+/* ---------------- realtime feed ----------------
+ * GET /api/tv/{channel}/feed streams NDJSON: a "featured" event when
+ * the channel game changes, then a "fen" event per move with the new
+ * position, last move (uci) and both clocks in seconds. Moves land
+ * the moment they are played, no polling delay. */
+
+export const TV_CHANNELS = CHANNEL_DEFS
+
+export interface TvFeatured {
+  id: string
+  orientation: 'white' | 'black'
+  white: TvPlayer & { seconds?: number }
+  black: TvPlayer & { seconds?: number }
+  fen: string
+}
+
+export interface TvFenEvent {
+  fen: string
+  /** last move, uci */
+  lm: string
+  /** white / black seconds remaining at the event */
+  wc: number
+  bc: number
+}
+
+export type TvStreamEvent =
+  | { t: 'featured'; d: TvFeatured }
+  | { t: 'fen'; d: TvFenEvent }
+
+/** Incremental NDJSON parser: feed text chunks, get complete objects. */
+export class NdjsonParser {
+  private buf = ''
+  push(chunk: string): unknown[] {
+    this.buf += chunk
+    const out: unknown[] = []
+    let idx: number
+    while ((idx = this.buf.indexOf('\n')) >= 0) {
+      const line = this.buf.slice(0, idx).trim()
+      this.buf = this.buf.slice(idx + 1)
+      if (!line) continue
+      try {
+        out.push(JSON.parse(line) as unknown)
+      } catch {
+        /* skip a malformed line, keep the stream */
+      }
+    }
+    return out
+  }
+}
+
+function parseFeaturedPlayer(v: unknown): (TvPlayer & { seconds?: number }) | null {
+  const p = asRecord(v)
+  const user = p ? asRecord(p.user) : null
+  if (!p || !user || typeof user.name !== 'string') return null
+  return {
+    name: user.name,
+    title: typeof user.title === 'string' ? user.title : undefined,
+    rating: typeof p.rating === 'number' ? p.rating : undefined,
+    seconds: typeof p.seconds === 'number' ? p.seconds : undefined,
+  }
+}
+
+export function parseTvEvent(json: unknown): TvStreamEvent | null {
+  const root = asRecord(json)
+  const d = root ? asRecord(root.d) : null
+  if (!root || !d) return null
+  if (root.t === 'featured') {
+    if (typeof d.id !== 'string' || typeof d.fen !== 'string' || !Array.isArray(d.players)) return null
+    let white: TvFeatured['white'] | null = null
+    let black: TvFeatured['black'] | null = null
+    for (const raw of d.players) {
+      const p = asRecord(raw)
+      const parsed = parseFeaturedPlayer(raw)
+      if (!p || !parsed) continue
+      if (p.color === 'white') white = parsed
+      else if (p.color === 'black') black = parsed
+    }
+    if (!white || !black) return null
+    return {
+      t: 'featured',
+      d: { id: d.id, orientation: d.orientation === 'black' ? 'black' : 'white', white, black, fen: d.fen },
+    }
+  }
+  if (root.t === 'fen') {
+    if (typeof d.fen !== 'string') return null
+    return {
+      t: 'fen',
+      d: {
+        fen: d.fen,
+        lm: typeof d.lm === 'string' ? d.lm : '',
+        wc: typeof d.wc === 'number' ? d.wc : 0,
+        bc: typeof d.bc === 'number' ? d.bc : 0,
+      },
+    }
+  }
+  return null
+}
+
+export interface StreamClockState {
+  wc: number
+  bc: number
+  /** side to move in the position the clocks belong to */
+  turn: 'w' | 'b'
+  /** when the event arrived, ms epoch */
+  at: number
+  live: boolean
+}
+
+/** Tick stream clocks locally between events; frozen when not live. */
+export function streamClocksMs(s: StreamClockState, now: number): TvClocks {
+  let wMs = Math.max(0, s.wc * 1000)
+  let bMs = Math.max(0, s.bc * 1000)
+  if (!s.live) return { wMs, bMs, running: null }
+  const elapsed = Math.max(0, now - s.at)
+  if (s.turn === 'w') wMs = Math.max(0, wMs - elapsed)
+  else bMs = Math.max(0, bMs - elapsed)
+  return { wMs, bMs, running: s.turn }
+}
+
+export function turnFromFen(fen: string): 'w' | 'b' {
+  return fen.split(' ')[1] === 'b' ? 'b' : 'w'
+}
+
+/** SAN for a uci move played from fenBefore, or null if not derivable. */
+export function sanFromUci(fenBefore: string, uci: string): string | null {
+  if (uci.length < 4) return null
+  const from = uci.slice(0, 2)
+  const to = uci.slice(2, 4)
+  const promotion = uci.length > 4 ? uci[4] : undefined
+  try {
+    const chess = new Chess(fenBefore)
+    return chess.move({ from, to, promotion }).san
+  } catch {
+    // Chess960 castling arrives as king-to-rook; chess.js wants the
+    // king's destination square instead
+    try {
+      const chess = new Chess(fenBefore)
+      const piece = chess.get(from as never)
+      if (piece?.type === 'k' && (to[0] === 'a' || to[0] === 'h')) {
+        const dest = (to[0] === 'h' ? 'g' : 'c') + from[1]
+        return chess.move({ from, to: dest }).san
+      }
+    } catch {
+      /* fall through */
+    }
+    return null
+  }
+}
+
+export type TvFeedStatus = 'connecting' | 'open' | 'retrying'
+
+/**
+ * Connect to a channel feed with auto-reconnect (1s, 2s, then 5s cap).
+ * Pauses while the tab is hidden, reconnects on visible. Returns stop.
+ * onStatus reports 'retrying' with the consecutive failure count so the
+ * caller can fall back to polling if the stream never connects.
+ */
+export function connectTvFeed(
+  channelKey: string,
+  onEvent: (e: TvStreamEvent) => void,
+  onStatus: (s: TvFeedStatus, failures: number) => void,
+): () => void {
+  let stopped = false
+  let failures = 0
+  let controller: AbortController | null = null
+  let timer: ReturnType<typeof setTimeout> | null = null
+
+  const schedule = () => {
+    if (stopped || document.hidden) return
+    const delay = failures <= 1 ? 1_000 : failures === 2 ? 2_000 : 5_000
+    timer = setTimeout(() => void run(), delay)
+  }
+
+  const run = async () => {
+    if (stopped || document.hidden) return
+    controller = new AbortController()
+    onStatus(failures === 0 ? 'connecting' : 'retrying', failures)
+    try {
+      const res = await fetch(`https://lichess.org/api/tv/${encodeURIComponent(channelKey)}/feed`, {
+        headers: { Accept: 'application/x-ndjson' },
+        signal: controller.signal,
+      })
+      if (!res.ok || !res.body) throw new Error(`feed ${res.status}`)
+      failures = 0
+      onStatus('open', 0)
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      const parser = new NdjsonParser()
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        for (const raw of parser.push(decoder.decode(value, { stream: true }))) {
+          const ev = parseTvEvent(raw)
+          if (ev) onEvent(ev)
+        }
+      }
+      if (!stopped && !document.hidden) {
+        failures++
+        onStatus('retrying', failures)
+        schedule()
+      }
+    } catch {
+      if (stopped || document.hidden) return
+      failures++
+      onStatus('retrying', failures)
+      schedule()
+    }
+  }
+
+  const onVisible = () => {
+    if (document.hidden) {
+      controller?.abort()
+      if (timer) clearTimeout(timer)
+    } else if (!stopped) {
+      failures = 0
+      void run()
+    }
+  }
+  document.addEventListener('visibilitychange', onVisible)
+  void run()
+  return () => {
+    stopped = true
+    document.removeEventListener('visibilitychange', onVisible)
+    if (timer) clearTimeout(timer)
+    controller?.abort()
+  }
+}

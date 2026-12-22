@@ -1,4 +1,5 @@
 import { Component, Suspense, lazy, useEffect, useState, type ErrorInfo, type ReactNode } from 'react'
+import { isChunkLoadError, recoverFromChunkError } from './lib/chunkRecovery'
 import { RouterProvider, Link, matchPath, useRoute } from './router'
 import { ToastProvider, useToast } from './components/Toast'
 import { getSettings, subscribeSettings } from './lib/settings'
@@ -326,16 +327,31 @@ function AccountChip() {
 }
 
 /** keeps a crashed route from blanking the whole app */
-class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
-  state = { error: null as Error | null }
+class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null; reloading: boolean }> {
+  state = { error: null as Error | null, reloading: false }
   static getDerivedStateFromError(error: Error) {
     return { error }
   }
   componentDidCatch(error: Error, info: ErrorInfo) {
+    // stale chunk after a deploy: reload once for the fresh chunk map
+    if (recoverFromChunkError(error)) {
+      this.setState({ reloading: true })
+      return
+    }
     console.error('UI error:', error, info.componentStack)
   }
   render() {
     if (this.state.error) {
+      if (this.state.reloading && isChunkLoadError(this.state.error)) {
+        // auto-reload is in flight (or just happened): never flash the
+        // error screen for a deploy-stale chunk
+        return (
+          <div className="center-page">
+            <div className="spinner" />
+            <p style={{ color: 'var(--text-dim)' }}>Updating…</p>
+          </div>
+        )
+      }
       return (
         <div className="center-page">
           <h2 style={{ margin: 0 }}>Something went wrong</h2>

@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { clocksMs, parseChannels, parseGame, positionFromMoves, resultText, type TvGame } from './lichessTv'
+import {
+  NdjsonParser,
+  clocksMs,
+  parseChannels,
+  parseGame,
+  parseTvEvent,
+  positionFromMoves,
+  resultText,
+  sanFromUci,
+  streamClocksMs,
+  turnFromFen,
+  type TvGame,
+} from './lichessTv'
 
 function game(partial: Partial<TvGame>): TvGame {
   return {
@@ -145,5 +157,64 @@ describe('resultText', () => {
     expect(resultText(game({ status: 'resign', winner: 'white' }))).toBe('WhitePlayer won by resignation')
     expect(resultText(game({ status: 'timeout', winner: 'white' }))).toBe('WhitePlayer won on time')
     expect(resultText(game({ status: 'draw' }))).toBe('Draw')
+  })
+})
+
+describe('realtime feed', () => {
+  it('parses NDJSON across chunk boundaries', () => {
+    const p = new NdjsonParser()
+    const line1 = '{"t":"featured","d":{"id":"abc"}}\n{"t":"fen","d":{"fen":"x"'
+    expect(p.push(line1.slice(0, 20))).toEqual([])
+    expect(p.push(line1.slice(20))).toEqual([{ t: 'featured', d: { id: 'abc' } }])
+    expect(p.push(',"lm":"e2e4","wc":59,"bc":60}}\n\n')).toEqual([
+      { t: 'fen', d: { fen: 'x', lm: 'e2e4', wc: 59, bc: 60 } },
+    ])
+    expect(p.push('not json\n{"t":"fen","d":{"fen":"y","lm":"","wc":1,"bc":2}}\n')).toHaveLength(1)
+  })
+
+  it('parses featured and fen events, rejects junk', () => {
+    const featured = parseTvEvent({
+      t: 'featured',
+      d: {
+        id: '7UFCfoOe',
+        orientation: 'black',
+        players: [
+          { color: 'white', user: { name: 'Gallego_12', title: 'FM' }, rating: 2703, seconds: 50 },
+          { color: 'black', user: { name: 'querencia', title: 'IM' }, rating: 2903, seconds: 50 },
+        ],
+        fen: 'r1b2k1r/ppp1q1b1/3p1pB1/6p1/2P5/2N1PQP1/PP4PP/R3K2R b KQ - 2 15',
+      },
+    })
+    expect(featured?.t).toBe('featured')
+    if (featured?.t === 'featured') {
+      expect(featured.d.orientation).toBe('black')
+      expect(featured.d.white).toMatchObject({ name: 'Gallego_12', title: 'FM', rating: 2703, seconds: 50 })
+      expect(featured.d.black.name).toBe('querencia')
+    }
+    expect(parseTvEvent({ t: 'fen', d: { fen: 'x w - - 0 1', lm: 'c7c6', wc: 44, bc: 44 } })).toEqual({
+      t: 'fen',
+      d: { fen: 'x w - - 0 1', lm: 'c7c6', wc: 44, bc: 44 },
+    })
+    expect(parseTvEvent({ t: 'featured', d: { id: 'x' } })).toBeNull()
+    expect(parseTvEvent(null)).toBeNull()
+    expect(parseTvEvent({ t: 'other', d: {} })).toBeNull()
+  })
+
+  it('ticks stream clocks for the side to move only, frozen when over', () => {
+    const at = 1_000_000
+    const live = streamClocksMs({ wc: 44, bc: 50, turn: 'w', at, live: true }, at + 3_500)
+    expect(live).toEqual({ wMs: 40_500, bMs: 50_000, running: 'w' })
+    const over = streamClocksMs({ wc: 44, bc: 50, turn: 'w', at, live: false }, at + 99_000)
+    expect(over).toEqual({ wMs: 44_000, bMs: 50_000, running: null })
+    expect(streamClocksMs({ wc: 2, bc: 50, turn: 'w', at, live: true }, at + 99_000).wMs).toBe(0)
+  })
+
+  it('derives SAN from stream uci, including promotion', () => {
+    const start = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
+    expect(sanFromUci(start, 'e2e4')).toBe('e4')
+    expect(sanFromUci('8/P7/8/8/8/8/k6K/8 w - - 0 1', 'a7a8q')).toBe('a8=Q+')
+    expect(sanFromUci(start, 'e2e5')).toBeNull()
+    expect(turnFromFen(start)).toBe('w')
+    expect(turnFromFen(start.replace(' w ', ' b '))).toBe('b')
   })
 })

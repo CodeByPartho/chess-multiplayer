@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from '@/router'
 import { Board } from '@/board/Board'
 import { GameClock } from '@/components/Clock'
@@ -7,13 +7,18 @@ import { useSettings } from '@/lib/settings'
 import { fetchWatchGame } from '@/net/socialClient'
 import { fetchPlayers, type ServerGame } from '@/net/gameClient'
 import {
+  TV_CHANNELS,
   clocksMs,
+  connectTvFeed,
   fetchTvChannels,
   fetchTvGame,
   isLiveStatus,
   positionFromMoves,
   resultText,
-  type TvChannel,
+  sanFromUci,
+  streamClocksMs,
+  turnFromFen,
+  type StreamClockState,
   type TvGame,
   type TvPlayer,
 } from '@/net/lichessTv'
@@ -72,114 +77,214 @@ function tvPlayerLabel(p: TvPlayer): string {
 }
 
 /**
- * Watch: top live games from lichess.org, polled politely
- * (game 3s, channels 30s, one request in flight, paused while hidden).
- * Follows the selected channel to its next game when one ends.
+ * Watch: top live games, streamed move by move (NDJSON feed), with the
+ * game export filling the SAN list and opening. Falls back to 3s export
+ * polling if the stream cannot connect, so the page never sits broken.
  */
-function LichessTvSection() {
+interface WatchState {
+  gameId: string | null
+  orientation: PieceColor
+  white: TvPlayer
+  black: TvPlayer
+  fen: string
+  lastMove: { from: string; to: string } | null
+  clocks: StreamClockState | null
+  movesSan: string[]
+  meta: TvGame | null
+}
+
+const EMPTY_WATCH: WatchState = {
+  gameId: null,
+  orientation: 'w',
+  white: { name: 'White' },
+  black: { name: 'Black' },
+  fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+  lastMove: null,
+  clocks: null,
+  movesSan: [],
+  meta: null,
+}
+
+function WatchSection() {
   const settings = useSettings()
-  const [channels, setChannels] = useState<TvChannel[]>([])
   const [selectedKey, setSelectedKey] = useState('best')
-  const [game, setGame] = useState<TvGame | null>(null)
-  const [failed, setFailed] = useState(false)
-  const channelsBusy = useRef(false)
-  const gameBusy = useRef(false)
+  const [state, setState] = useState<WatchState>(EMPTY_WATCH)
+  const [status, setStatus] = useState<'connecting' | 'live' | 'reconnecting' | 'fallback'>('connecting')
+  const stateRef = useRef(state)
+  stateRef.current = state
   const movesRef = useRef<HTMLDivElement>(null)
+  const exportBusy = useRef(false)
 
-  const channel = channels.find((c) => c.key === selectedKey) ?? channels[0] ?? null
-  const targetGameId = channel?.gameId ?? null
-  const targetRef = useRef<string | null>(null)
-  targetRef.current = targetGameId
-
-  const loadChannels = useCallback(async () => {
-    if (channelsBusy.current || document.hidden) return
-    channelsBusy.current = true
+  const loadExport = useCallback(async (gameId: string) => {
+    if (exportBusy.current) return
+    exportBusy.current = true
     try {
-      const rows = await fetchTvChannels()
-      if (rows) {
-        setChannels(rows)
-        setFailed(false)
-      } else {
-        setFailed(true)
-      }
+      const g = await fetchTvGame(gameId)
+      if (!g) return
+      setState((s) => {
+        if (s.gameId !== gameId) return s
+        // export is authoritative for the move list, but never rewind
+        // moves the stream already appended beyond it
+        const movesSan = g.movesSan.length >= s.movesSan.length ? g.movesSan : s.movesSan
+        const next: WatchState = { ...s, meta: g, movesSan }
+        if (!isLiveStatus(g.status) && s.clocks) {
+          next.clocks = { ...s.clocks, live: false }
+        }
+        return next
+      })
     } finally {
-      channelsBusy.current = false
-    }
-  }, [])
-
-  const loadGame = useCallback(async () => {
-    const id = targetRef.current
-    if (!id || gameBusy.current || document.hidden) return
-    gameBusy.current = true
-    try {
-      const g = await fetchTvGame(id)
-      // keep the last good game on failure; ignore a stale response if
-      // the channel moved on while this request was in flight
-      if (g && targetRef.current === id) {
-        setGame(g)
-        setFailed(false)
-      } else if (!g) {
-        setFailed(true)
-      }
-    } finally {
-      gameBusy.current = false
+      exportBusy.current = false
     }
   }, [])
 
   useEffect(() => {
-    void loadChannels()
-    const chId = setInterval(() => void loadChannels(), 30_000)
-    const gId = setInterval(() => void loadGame(), 3_000)
-    const onVisible = () => {
-      if (!document.hidden) {
-        void loadChannels()
-        void loadGame()
+    setState(EMPTY_WATCH)
+    setStatus('connecting')
+    let streamAlive = false
+    let fallbackTimer: ReturnType<typeof setInterval> | null = null
+
+    const startFallback = () => {
+      if (fallbackTimer) return
+      setStatus('fallback')
+      const poll = async () => {
+        if (document.hidden) return
+        let id = stateRef.current.gameId
+        if (!id) {
+          const channels = await fetchTvChannels()
+          id = channels?.find((c) => c.key === selectedKey)?.gameId ?? channels?.[0]?.gameId ?? null
+          if (id && !stateRef.current.gameId) {
+            const ch = channels?.find((c) => c.gameId === id)
+            setState((s) => ({
+              ...s,
+              gameId: id,
+              orientation: ch?.color === 'black' ? 'b' : 'w',
+            }))
+          }
+        }
+        if (!id) return
+        const g = await fetchTvGame(id)
+        if (!g || streamAlive) return
+        const pos = positionFromMoves(g.movesSan, g.initialFen)
+        const c = clocksMs(g, Date.now())
+        setState((s) => ({
+          ...s,
+          gameId: g.id,
+          white: g.white,
+          black: g.black,
+          fen: pos.fen,
+          lastMove: pos.lastMove,
+          movesSan: g.movesSan,
+          meta: g,
+          clocks: {
+            wc: c.wMs / 1000,
+            bc: c.bMs / 1000,
+            turn: pos.turn,
+            at: Date.now(),
+            live: isLiveStatus(g.status),
+          },
+        }))
       }
+      void poll()
+      fallbackTimer = setInterval(() => void poll(), 3_000)
     }
-    document.addEventListener('visibilitychange', onVisible)
+
+    const stopFeed = connectTvFeed(
+      selectedKey,
+      (ev) => {
+        streamAlive = true
+        if (fallbackTimer) {
+          clearInterval(fallbackTimer)
+          fallbackTimer = null
+        }
+        setStatus('live')
+        if (ev.t === 'featured') {
+          const d = ev.d
+          setState({
+            gameId: d.id,
+            orientation: d.orientation === 'black' ? 'b' : 'w',
+            white: d.white,
+            black: d.black,
+            fen: d.fen,
+            lastMove: null,
+            movesSan: [],
+            meta: null,
+            clocks: {
+              wc: d.white.seconds ?? 0,
+              bc: d.black.seconds ?? 0,
+              turn: turnFromFen(d.fen),
+              at: Date.now(),
+              live: true,
+            },
+          })
+          void loadExport(d.id)
+        } else {
+          const d = ev.d
+          setState((s) => {
+            if (!s.gameId) return s
+            const san = d.lm ? sanFromUci(s.fen, d.lm) : null
+            return {
+              ...s,
+              fen: d.fen,
+              lastMove: d.lm.length >= 4 ? { from: d.lm.slice(0, 2), to: d.lm.slice(2, 4) } : s.lastMove,
+              movesSan: san ? [...s.movesSan, san] : s.movesSan,
+              clocks: { wc: d.wc, bc: d.bc, turn: turnFromFen(d.fen), at: Date.now(), live: true },
+            }
+          })
+        }
+      },
+      (s, failures) => {
+        if (s === 'open') {
+          streamAlive = true
+          setStatus('live')
+        } else if (failures >= 3 && !streamAlive) {
+          startFallback()
+        } else if (failures > 0) {
+          setStatus((cur) => (cur === 'fallback' ? cur : 'reconnecting'))
+        }
+      },
+    )
+
+    // export refresh for opening/result, at most every 15s
+    const exportTimer = setInterval(() => {
+      const id = stateRef.current.gameId
+      if (id && !document.hidden) void loadExport(id)
+    }, 15_000)
+
     return () => {
-      clearInterval(chId)
-      clearInterval(gId)
-      document.removeEventListener('visibilitychange', onVisible)
+      stopFeed()
+      clearInterval(exportTimer)
+      if (fallbackTimer) clearInterval(fallbackTimer)
     }
-  }, [loadChannels, loadGame])
+  }, [selectedKey, loadExport])
 
-  // follow the channel: fetch as soon as its featured game changes
-  useEffect(() => {
-    if (targetGameId) void loadGame()
-  }, [targetGameId, loadGame])
-
-  const position = useMemo(
-    () => (game ? positionFromMoves(game.movesSan, game.initialFen) : null),
-    [game],
-  )
-  const moveCount = game?.movesSan.length ?? 0
+  const moveCount = state.movesSan.length
   useEffect(() => {
     const el = movesRef.current
     if (el) el.scrollTop = el.scrollHeight
   }, [moveCount])
 
-  const orientation: PieceColor = channel?.color === 'black' ? 'b' : 'w'
-  const topColor: PieceColor = orientation === 'w' ? 'b' : 'w'
-  const live = game ? isLiveStatus(game.status) : false
-  const result = game ? resultText(game) : null
+  const meta = state.meta
+  const live = meta ? isLiveStatus(meta.status) : state.gameId !== null
+  const result = meta ? resultText(meta) : null
+  const topColor: PieceColor = state.orientation === 'w' ? 'b' : 'w'
 
   const barFor = (color: PieceColor) => {
-    if (!game) return null
-    const p = color === 'w' ? game.white : game.black
-    const clocks = clocksMs(game, Date.now())
+    const p = color === 'w' ? state.white : state.black
+    const running = state.clocks?.live && state.clocks.turn === color
     return (
-      <div className={`tv-bar ${clocks.running === color ? 'active' : ''}`}>
+      <div className={`tv-bar ${running ? 'active' : ''}`}>
         <span className={`side-chip ${color}`} />
         <b className="tv-bar-name">{tvPlayerLabel(p)}</b>
         {p.rating !== undefined && <span className="hint">{p.rating}</span>}
         <span className="tv-bar-clock">
           <GameClock
             getMs={() => {
-              const c = clocksMs(game, Date.now())
-              return color === 'w' ? c.wMs : c.bMs
+              const c = stateRef.current.clocks
+              if (!c) return 0
+              const ms = streamClocksMs(c, Date.now())
+              return color === 'w' ? ms.wMs : ms.bMs
             }}
-            running={clocks.running === color}
+            running={!!running}
             lowMs={10_000}
           />
         </span>
@@ -188,75 +293,64 @@ function LichessTvSection() {
   }
 
   const moveRows: { no: number; white: string; black?: string }[] = []
-  if (game) {
-    for (let i = 0; i < game.movesSan.length; i += 2) {
-      moveRows.push({ no: i / 2 + 1, white: game.movesSan[i], black: game.movesSan[i + 1] })
-    }
+  for (let i = 0; i < state.movesSan.length; i += 2) {
+    moveRows.push({ no: i / 2 + 1, white: state.movesSan[i], black: state.movesSan[i + 1] })
   }
 
   return (
-    <section className="card watch-featured tv-section" aria-label="Watch live games">
-      <div className="watch-featured-head">
-        {game &&
-          (live ? <span className="live-badge">LIVE</span> : <span className="finished-badge">Finished</span>)}
-        <b>Watch</b>
-        <span className="hint">Top games live right now</span>
+    <section aria-label="Watch live games">
+      <div className="tv-chips" role="tablist" aria-label="Watch channel">
+        {TV_CHANNELS.map((c) => (
+          <button
+            key={c.key}
+            role="tab"
+            aria-selected={selectedKey === c.key}
+            className={`btn btn-sm ${selectedKey === c.key ? 'btn-primary' : 'btn-ghost'} tv-chip`}
+            onClick={() => setSelectedKey(c.key)}
+          >
+            {c.label}
+          </button>
+        ))}
+        <span className="tv-status" role="status">
+          {state.gameId &&
+            (live ? <span className="live-badge">LIVE</span> : <span className="finished-badge">Finished</span>)}
+          {status === 'reconnecting' && <span className="hint">Reconnecting…</span>}
+        </span>
       </div>
 
-      {channels.length > 0 && (
-        <div className="tv-chips" role="tablist" aria-label="Watch channel">
-          {channels.map((c) => (
-            <button
-              key={c.key}
-              role="tab"
-              aria-selected={channel?.key === c.key}
-              className={`btn btn-sm ${channel?.key === c.key ? 'btn-primary' : 'btn-ghost'} tv-chip`}
-              onClick={() => setSelectedKey(c.key)}
-            >
-              {c.label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {!game &&
-        (failed ? (
-          <p className="hint" role="status">
-            Could not reach the live games right now. Retrying…
-          </p>
-        ) : (
-          <p className="hint" role="status" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span className="spinner" aria-hidden="true" /> Connecting to live games…
-          </p>
-        ))}
-
-      {game && position && (
+      {!state.gameId ? (
+        <p className="hint" role="status" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span className="spinner" aria-hidden="true" /> Connecting to live games…
+        </p>
+      ) : (
         <div className="tv-layout">
           <div className="tv-board-col">
             {barFor(topColor)}
             <SizedBoard
-              fen={position.fen}
+              fen={state.fen}
               pieceSet={settings.pieceSet}
-              max={560}
-              orientation={orientation}
-              lastMove={position.lastMove}
-              label={`Watch, ${tvPlayerLabel(game.white)} versus ${tvPlayerLabel(game.black)}`}
+              orientation={state.orientation}
+              lastMove={state.lastMove}
+              label={`Watch, ${tvPlayerLabel(state.white)} versus ${tvPlayerLabel(state.black)}`}
             />
-            {barFor(orientation)}
+            {barFor(state.orientation)}
           </div>
-          <div className="tv-side">
+          <div className="tv-side card">
             <p className="tv-meta">
-              {game.speed} · {game.rated ? 'Rated' : 'Casual'}
-              {game.clockInitialSec !== undefined &&
-                ` · ${Math.round(game.clockInitialSec / 60)}+${game.clockIncrementSec ?? 0}`}
-              {game.variant !== 'standard' && ` · ${game.variant}`}
+              {meta
+                ? `${meta.speed} · ${meta.rated ? 'Rated' : 'Casual'}${
+                    meta.clockInitialSec !== undefined
+                      ? ` · ${Math.round(meta.clockInitialSec / 60)}+${meta.clockIncrementSec ?? 0}`
+                      : ''
+                  }${meta.variant !== 'standard' ? ` · ${meta.variant}` : ''}`
+                : 'Live game'}
             </p>
-            {game.opening && (
+            {meta?.opening && (
               <p className="hint tv-opening">
-                {game.opening.eco} {game.opening.name}
+                {meta.opening.eco} {meta.opening.name}
               </p>
             )}
-            {result && <p className="tv-result">{result}. Following the next game on this channel…</p>}
+            {result && <p className="tv-result">{result}. Following the next game…</p>}
             <div className="tv-moves" ref={movesRef} aria-label="Moves">
               {moveRows.length === 0 && <span className="hint">No moves yet</span>}
               {moveRows.map((r) => (
@@ -278,10 +372,8 @@ export function WatchPage() {
   return (
     <div className="watch-page">
       <h1 className="page-title">Watch</h1>
-      <p className="hint" style={{ marginBottom: 14 }}>
-        Top games live right now, updating every few seconds. Pick a channel and follow it move by move.
-      </p>
-      <LichessTvSection />
+      <p className="hint watch-subtitle">Top games live right now. Pick a channel and follow it move by move.</p>
+      <WatchSection />
     </div>
   )
 }
