@@ -496,8 +496,11 @@ function Footer() {
   if (path.startsWith('/play/') || path === '/auth/callback') return null
   return (
     <footer className="site-footer">
-      <span className="sf-copy">© 2026 FreeChess</span>
+      <span className="sf-copy">
+        © 2026 FreeChess. A personal open-source chess project by Partho Sarothi Paik. No ads, no paywall.
+      </span>
       <nav aria-label="Footer">
+        <Link to="/credits">About</Link>
         <Link to="/tournaments">Tournaments</Link>
         <Link to="/clubs">Clubs</Link>
         <Link to="/forums">Forums</Link>

@@ -3,4 +3,4 @@ Allow: /
 Disallow: /settings
 Disallow: /auth/callback
 
-Sitemap: https://chess-multiplayer-788.netlify.app/sitemap.xml
+Sitemap: https://playfreechess-5a7.pages.dev/sitemap.xml
