@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useRoute } from '@/router'
 import { Board } from '@/board/Board'
 import { GameClock } from '@/components/Clock'
@@ -6,10 +6,35 @@ import { PlayerStrip } from '@/components/PlayerStrip'
 import { useSettings } from '@/lib/settings'
 import { fetchLiveGames, fetchWatchGame, type LiveGameRow } from '@/net/socialClient'
 import { fetchPlayers, type ServerGame } from '@/net/gameClient'
+import {
+  clocksMs,
+  fetchTvChannels,
+  fetchTvGame,
+  isLiveStatus,
+  positionFromMoves,
+  resultText,
+  type TvChannel,
+  type TvGame,
+  type TvPlayer,
+} from '@/net/lichessTv'
 import type { PieceColor } from '@/board/pieces'
 
 /** view-only board that fills its container width (mini + featured) */
-function SizedBoard({ fen, pieceSet, label, max }: { fen: string; pieceSet: string; label: string; max?: number }) {
+function SizedBoard({
+  fen,
+  pieceSet,
+  label,
+  max,
+  orientation = 'w',
+  lastMove = null,
+}: {
+  fen: string
+  pieceSet: string
+  label: string
+  max?: number
+  orientation?: PieceColor
+  lastMove?: { from: string; to: string } | null
+}) {
   const ref = useRef<HTMLDivElement>(null)
   const [px, setPx] = useState(0)
   useEffect(() => {
@@ -27,7 +52,16 @@ function SizedBoard({ fen, pieceSet, label, max }: { fen: string; pieceSet: stri
   return (
     <div ref={ref} className="watch-board-wrap">
       {px > 0 && (
-        <Board fen={fen} orientation="w" pieceSet={pieceSet} coords={false} fixedPx={px} interactiveMarks={false} ariaLabel={label} />
+        <Board
+          fen={fen}
+          orientation={orientation}
+          pieceSet={pieceSet}
+          coords={false}
+          fixedPx={px}
+          lastMove={lastMove}
+          interactiveMarks={false}
+          ariaLabel={label}
+        />
       )}
     </div>
   )
@@ -44,6 +78,215 @@ function TurnDot({ turn, name }: { turn: string; name: string }) {
 
 function gameMeta(g: LiveGameRow): string {
   return `${g.tc_label} · ${g.rated ? 'Rated' : 'Casual'} · Move ${Math.floor(g.moves_count / 2) + 1}`
+}
+
+function tvPlayerLabel(p: TvPlayer): string {
+  return p.title ? `${p.title} ${p.name}` : p.name
+}
+
+/**
+ * Lichess TV: top live games from lichess.org, polled politely
+ * (game 3s, channels 30s, one request in flight, paused while hidden).
+ * Follows the selected channel to its next game when one ends.
+ */
+function LichessTvSection() {
+  const settings = useSettings()
+  const [channels, setChannels] = useState<TvChannel[]>([])
+  const [selectedKey, setSelectedKey] = useState('best')
+  const [game, setGame] = useState<TvGame | null>(null)
+  const [failed, setFailed] = useState(false)
+  const channelsBusy = useRef(false)
+  const gameBusy = useRef(false)
+  const movesRef = useRef<HTMLDivElement>(null)
+
+  const channel = channels.find((c) => c.key === selectedKey) ?? channels[0] ?? null
+  const targetGameId = channel?.gameId ?? null
+  const targetRef = useRef<string | null>(null)
+  targetRef.current = targetGameId
+
+  const loadChannels = useCallback(async () => {
+    if (channelsBusy.current || document.hidden) return
+    channelsBusy.current = true
+    try {
+      const rows = await fetchTvChannels()
+      if (rows) {
+        setChannels(rows)
+        setFailed(false)
+      } else {
+        setFailed(true)
+      }
+    } finally {
+      channelsBusy.current = false
+    }
+  }, [])
+
+  const loadGame = useCallback(async () => {
+    const id = targetRef.current
+    if (!id || gameBusy.current || document.hidden) return
+    gameBusy.current = true
+    try {
+      const g = await fetchTvGame(id)
+      // keep the last good game on failure; ignore a stale response if
+      // the channel moved on while this request was in flight
+      if (g && targetRef.current === id) {
+        setGame(g)
+        setFailed(false)
+      } else if (!g) {
+        setFailed(true)
+      }
+    } finally {
+      gameBusy.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadChannels()
+    const chId = setInterval(() => void loadChannels(), 30_000)
+    const gId = setInterval(() => void loadGame(), 3_000)
+    const onVisible = () => {
+      if (!document.hidden) {
+        void loadChannels()
+        void loadGame()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(chId)
+      clearInterval(gId)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [loadChannels, loadGame])
+
+  // follow the channel: fetch as soon as its featured game changes
+  useEffect(() => {
+    if (targetGameId) void loadGame()
+  }, [targetGameId, loadGame])
+
+  const position = useMemo(
+    () => (game ? positionFromMoves(game.movesSan, game.initialFen) : null),
+    [game],
+  )
+  const moveCount = game?.movesSan.length ?? 0
+  useEffect(() => {
+    const el = movesRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [moveCount])
+
+  const orientation: PieceColor = channel?.color === 'black' ? 'b' : 'w'
+  const topColor: PieceColor = orientation === 'w' ? 'b' : 'w'
+  const live = game ? isLiveStatus(game.status) : false
+  const result = game ? resultText(game) : null
+
+  const barFor = (color: PieceColor) => {
+    if (!game) return null
+    const p = color === 'w' ? game.white : game.black
+    const clocks = clocksMs(game, Date.now())
+    return (
+      <div className={`tv-bar ${clocks.running === color ? 'active' : ''}`}>
+        <span className={`side-chip ${color}`} />
+        <b className="tv-bar-name">{tvPlayerLabel(p)}</b>
+        {p.rating !== undefined && <span className="hint">{p.rating}</span>}
+        <span className="tv-bar-clock">
+          <GameClock
+            getMs={() => {
+              const c = clocksMs(game, Date.now())
+              return color === 'w' ? c.wMs : c.bMs
+            }}
+            running={clocks.running === color}
+            lowMs={10_000}
+          />
+        </span>
+      </div>
+    )
+  }
+
+  const moveRows: { no: number; white: string; black?: string }[] = []
+  if (game) {
+    for (let i = 0; i < game.movesSan.length; i += 2) {
+      moveRows.push({ no: i / 2 + 1, white: game.movesSan[i], black: game.movesSan[i + 1] })
+    }
+  }
+
+  return (
+    <section className="card watch-featured tv-section" aria-label="Lichess TV live games">
+      <div className="watch-featured-head">
+        {live ? <span className="live-badge">LIVE</span> : <span className="finished-badge">Finished</span>}
+        <b>Lichess TV</b>
+        <span className="hint">Top games live from lichess.org</span>
+      </div>
+
+      {channels.length > 0 && (
+        <div className="tv-chips" role="tablist" aria-label="Lichess TV channel">
+          {channels.map((c) => (
+            <button
+              key={c.key}
+              role="tab"
+              aria-selected={channel?.key === c.key}
+              className={`btn btn-sm ${channel?.key === c.key ? 'btn-primary' : 'btn-ghost'} tv-chip`}
+              onClick={() => setSelectedKey(c.key)}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {!game && (
+        <p className="hint">
+          {failed ? 'Could not reach Lichess right now. Retrying…' : 'Loading the live Lichess game…'}
+        </p>
+      )}
+
+      {game && position && (
+        <div className="tv-layout">
+          <div className="tv-board-col">
+            {barFor(topColor)}
+            <SizedBoard
+              fen={position.fen}
+              pieceSet={settings.pieceSet}
+              max={560}
+              orientation={orientation}
+              lastMove={position.lastMove}
+              label={`Lichess TV, ${tvPlayerLabel(game.white)} versus ${tvPlayerLabel(game.black)}`}
+            />
+            {barFor(orientation)}
+          </div>
+          <div className="tv-side">
+            <p className="tv-meta">
+              {game.speed} · {game.rated ? 'Rated' : 'Casual'}
+              {game.clockInitialSec !== undefined &&
+                ` · ${Math.round(game.clockInitialSec / 60)}+${game.clockIncrementSec ?? 0}`}
+              {game.variant !== 'standard' && ` · ${game.variant}`}
+            </p>
+            {game.opening && (
+              <p className="hint tv-opening">
+                {game.opening.eco} {game.opening.name}
+              </p>
+            )}
+            {result && <p className="tv-result">{result}. Following the next game on this channel…</p>}
+            <div className="tv-moves" ref={movesRef} aria-label="Moves">
+              {moveRows.length === 0 && <span className="hint">No moves yet</span>}
+              {moveRows.map((r) => (
+                <div key={r.no} className="tv-move-row">
+                  <span className="hint">{r.no}.</span>
+                  <span className={moveCount === r.no * 2 - 1 ? 'tv-move-last' : ''}>{r.white}</span>
+                  <span className={moveCount === r.no * 2 ? 'tv-move-last' : ''}>{r.black ?? ''}</span>
+                </div>
+              ))}
+            </div>
+            <a
+              className="btn btn-sm btn-primary"
+              href={`https://lichess.org/${game.id}`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Live from Lichess, watch on lichess.org
+            </a>
+          </div>
+        </div>
+      )}
+    </section>
+  )
 }
 
 export function WatchPage() {
@@ -82,6 +325,8 @@ export function WatchPage() {
       <p className="hint" style={{ marginBottom: 14 }}>
         Live games being played right now, updating every few seconds. Open one to follow it move by move.
       </p>
+      <LichessTvSection />
+      <h2 className="watch-grid-title">Live on FreeChess</h2>
       {loading && games.length === 0 && <p className="hint">Loading live games…</p>}
       {!loading && games.length === 0 && (
         <div className="card watch-empty">
