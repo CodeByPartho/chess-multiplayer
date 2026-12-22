@@ -522,6 +522,8 @@ function useDocumentTitle(path: string) {
     else if (path === '/insights') title = 'Your Chess Insights · FreeChess'
     else if (path === '/masters') title = 'The Masters · FreeChess'
     else if (path === '/puzzles') title = 'Chess Puzzles · FreeChess'
+    else if (path.startsWith('/puzzle/')) title = `Puzzle ${decodeURIComponent(path.slice('/puzzle/'.length))} · FreeChess`
+    else if (path.startsWith('/puzzles/')) title = 'Chess Puzzles · FreeChess'
     else if (path === '/analysis') title = 'Analysis · FreeChess'
     document.title = title
   }, [path])

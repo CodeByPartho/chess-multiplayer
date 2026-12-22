@@ -9,7 +9,7 @@ import { MoveList } from '@/components/MoveList'
 import { EvalBar, formatEval } from '@/components/EvalBar'
 import { Confirm } from '@/components/Modal'
 import { Engine, type Score, type Analysis } from '@/engine/engine'
-import { COMPUTER_LEVELS, thinkTimeFor, botPolicyFor, botAcceptsDraw } from '@/game/computerLevels'
+import { COMPUTER_LEVELS, thinkTimeFor, botPolicyFor, botAcceptsDraw, botReplyDelayMs, botReplyWaitMs } from '@/game/computerLevels'
 import { CHAMPIONS, bookMoveFor, pickChampionMove } from '@/game/champions'
 import { useSettings } from '@/lib/settings'
 import { loadIdentity } from '@/lib/identity'
@@ -253,6 +253,13 @@ function ComputerGame({
     return () => window.removeEventListener('keydown', onKey)
   }, [])
   const savedRef = useRef(false)
+  const layoutRef = useRef<HTMLDivElement>(null)
+
+  // the setup form is tall: when the game starts, bring the board (with the
+  // opponent bar and clock above it) into view instead of staying scrolled down
+  useEffect(() => {
+    layoutRef.current?.scrollIntoView({ block: 'start' })
+  }, [])
   const evalJobRef = useRef(0)
   const engineJobRef = useRef(0)
 
@@ -377,11 +384,15 @@ function ComputerGame({
     if (!soloEngine || over || turn !== setup.userColor || !s.isLive) return
     const remaining = setup.tc ? (s.core.remaining(setup.userColor, Date.now()) ?? setup.tc.base) : 60_000
     let cancelled = false
+    const startedAt = performance.now()
     soloEngine
       .analyze(fen, { movetime: engineMoveTime(remaining) })
       .then((res) => {
         if (cancelled || !res.bestmove || s.over) return
-        s.applyExternalMove(res.bestmove)
+        const wait = Math.max(0, 150 - (performance.now() - startedAt))
+        window.setTimeout(() => {
+          if (!cancelled && !s.over) s.applyExternalMove(res.bestmove!)
+        }, wait)
       })
       .catch(() => {})
     return () => {
@@ -410,7 +421,7 @@ function ComputerGame({
           if (job !== engineJobRef.current || s.over) return
           setThinking(false)
           s.applyExternalMove(book)
-        }, 450)
+        }, botReplyDelayMs(setup.tc?.type, setup.tc ? s.core.remaining(engineColor, Date.now()) : null))
         return () => {
           window.clearTimeout(t)
           engineJobRef.current++
@@ -433,11 +444,13 @@ function ComputerGame({
       )
       .then((res) => {
         if (job !== engineJobRef.current) return
-        // low levels (and champions, briefly) take a short human-like beat
-        // before replying — a delay before the move is applied, never a
-        // visible loading state
-        const minThink = champ ? 250 : setup.level <= 3 ? 400 + setup.level * 100 : 0
-        const wait = Math.max(0, minThink - (performance.now() - startedAt))
+        // every level takes a human-like beat before replying, so the
+        // reply (and its sound) never lands on top of the player's move
+        const wait = botReplyWaitMs(
+          setup.tc?.type,
+          setup.tc ? s.core.remaining(engineColor, Date.now()) : null,
+          performance.now() - startedAt,
+        )
         window.setTimeout(() => {
           if (job !== engineJobRef.current) return
           setThinking(false)
@@ -577,7 +590,7 @@ function ComputerGame({
   const arrows = hint ? [{ from: hint.from, to: hint.to, color: 'rgba(174, 241, 53, 0.85)' }] : []
 
   return (
-    <div className="game-layout">
+    <div className="game-layout" ref={layoutRef}>
       <div className="game-main">
         {stripFor(topColor, true)}
         <div className="board-slot">

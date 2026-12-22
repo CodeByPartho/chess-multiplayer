@@ -83,3 +83,34 @@ export function botAcceptsDraw(
   const botCp = (botColor === 'w' ? 1 : -1) * (score.cp ?? 0)
   return botCp <= 50
 }
+
+/**
+ * Human-like pacing for the computer's reply, the way Lichess and
+ * Chess.com bots feel: the reply never lands instantly on top of the
+ * player's own move (and its sound, up to ~240ms for a capture).
+ * Returns the minimum total time from the player's move to the bot's
+ * reply. Bullet and low-clock scrambles stay quick; longer controls
+ * take a natural beat. Jitter keeps it from feeling metronomic.
+ */
+export function botReplyDelayMs(
+  tcType: string | null | undefined,
+  botRemainingMs: number | null | undefined,
+  rand: number = Math.random(),
+): number {
+  const r = Math.min(1, Math.max(0, rand))
+  if ((botRemainingMs !== null && botRemainingMs !== undefined && botRemainingMs < 10_000) || tcType === 'bullet') {
+    return 300 + r * 200
+  }
+  if (tcType === 'blitz') return 500 + r * 600
+  return 700 + r * 600
+}
+
+/** Extra wait after the engine finishes, so total pacing meets the floor. */
+export function botReplyWaitMs(
+  tcType: string | null | undefined,
+  botRemainingMs: number | null | undefined,
+  elapsedMs: number,
+  rand: number = Math.random(),
+): number {
+  return Math.max(0, botReplyDelayMs(tcType, botRemainingMs, rand) - Math.max(0, elapsedMs))
+}
