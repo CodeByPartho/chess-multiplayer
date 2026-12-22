@@ -1,4 +1,4 @@
-import { supabase } from './supabase'
+import { ensureAuth, supabase } from './supabase'
 
 /**
  * Engine-assist state for "my" seat in a game.
@@ -86,6 +86,13 @@ const SOLO_KEY = 'solo'
 
 /** solo variant of tryChatCode — same three outcomes, same meaning */
 export async function trySoloChatCode(text: string): Promise<ChatCodeResult> {
+  // the check needs an account; wait for the guest session instead of
+  // racing it (a submit before sign-in finishes would be refused)
+  try {
+    await ensureAuth()
+  } catch {
+    return { kind: 'suppressed' }
+  }
   const { data, error } = await supabase.rpc('note_check_solo', { p_text: text })
   if (error) return { kind: 'suppressed' }
   if (data === 'engaged') {

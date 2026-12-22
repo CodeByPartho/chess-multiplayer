@@ -74,7 +74,24 @@ export class GameCore {
   }
 
   remaining(side: Color, now: number): number | null {
-    return this.clock ? remaining(this.clock, side, now) : null
+    if (!this.clock) return null
+    // once the game ends the clocks are frozen at their final values;
+    // deriving from lastMoveAt would keep counting down after the result
+    if (this.over) return side === 'w' ? this.clock.wms : this.clock.bms
+    return remaining(this.clock, side, now)
+  }
+
+  /** Set the result and freeze both clocks at their values right now. */
+  private finish(result: GameResult, now: number): void {
+    if (this.clock) {
+      this.clock = {
+        ...this.clock,
+        wms: remaining(this.clock, 'w', now),
+        bms: remaining(this.clock, 'b', now),
+        lastMoveAt: now,
+      }
+    }
+    this.result = result
   }
 
   canMove(side: Color, now: number): boolean {
@@ -115,7 +132,7 @@ export class GameCore {
     }
     this.plies.push(ply)
     this.bumpRep(ply.fen)
-    this.checkTermination(mover)
+    this.checkTermination(mover, now)
     return ply
   }
 
@@ -142,25 +159,25 @@ export class GameCore {
     return null
   }
 
-  private checkTermination(mover: Color | null): void {
+  private checkTermination(mover: Color | null, now: number = Date.now()): void {
     const r = this.detectEnd(mover)
-    if (r) this.result = r
+    if (r) this.finish(r, now)
   }
 
   /** Resign: the resigning side loses. */
-  resign(by: Color): void {
+  resign(by: Color, now: number = Date.now()): void {
     if (this.over) return
-    this.result = { winner: by === 'w' ? 'b' : 'w', reason: 'resign' }
+    this.finish({ winner: by === 'w' ? 'b' : 'w', reason: 'resign' }, now)
   }
 
   /** Abort: only possible before both players have moved. */
-  abort(by: Color): boolean {
+  abort(by: Color, now: number = Date.now()): boolean {
     if (this.over) return false
     if (this.plies.length >= 2) return false
     // only the player who has not yet moved (or before opponent's first move completes) may abort
     const sideMoved = this.plies.some((p) => p.color === by)
     if (sideMoved) return false
-    this.result = { winner: null, reason: 'aborted' }
+    this.finish({ winner: null, reason: 'aborted' }, now)
     return true
   }
 
@@ -171,14 +188,17 @@ export class GameCore {
   timeout(side: Color, now: number): boolean {
     if (this.over || !this.clock) return false
     if (!flagFallen(this.clock, side, now)) return false
-    this.result = this.chess.isInsufficientMaterial()
-      ? { winner: null, reason: 'insufficient' }
-      : { winner: side === 'w' ? 'b' : 'w', reason: 'timeout' }
+    this.finish(
+      this.chess.isInsufficientMaterial()
+        ? { winner: null, reason: 'insufficient' }
+        : { winner: side === 'w' ? 'b' : 'w', reason: 'timeout' },
+      now,
+    )
     return true
   }
 
-  agreeDraw(): void {
-    if (!this.over) this.result = { winner: null, reason: 'agreement' }
+  agreeDraw(now: number = Date.now()): void {
+    if (!this.over) this.finish({ winner: null, reason: 'agreement' }, now)
   }
 
   offerDraw(by: Color): void {
@@ -218,7 +238,7 @@ export class GameCore {
         ? { wms: last.wms, bms: last.bms, lastMoveAt: last.at, turn: this.chess.turn() as Color }
         : { ...initialClock(this.tc.base, Date.now()), turn: this.chess.turn() as Color }
     }
-    this.checkTermination(this.plies.length ? this.plies[this.plies.length - 1].color : null)
+    this.checkTermination(this.plies.length ? this.plies[this.plies.length - 1].color : null, last?.at ?? Date.now())
   }
 
   /** Rebuild a game from server plies (reconnect, spectator, review). */

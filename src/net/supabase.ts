@@ -31,7 +31,10 @@ export function ensureAuth(): Promise<void> {
     }
     // the guests row must exist before any game row can reference it (FK)
     await syncGuestProfile()
-  })()
+  })().catch((e) => {
+    authPromise = null // a failed attempt must not poison every later retry
+    throw e
+  })
   return authPromise
 }
 

@@ -164,6 +164,23 @@ describe('clocks, resign, abort, takeback', () => {
     expect(g4.result).toEqual({ winner: 'w', reason: 'timeout' })
   })
 
+  it('clocks freeze when the game ends', () => {
+    const g = new GameCore({ tc, now: NOW })
+    g.moveByUci('e2e4', NOW + 5_000)
+    g.resign('b', NOW + 15_000)
+    expect(g.remaining('b', NOW + 15_000)).toBe(50_000)
+    expect(g.remaining('b', NOW + 999_000)).toBe(50_000)
+    expect(g.remaining('w', NOW + 999_000)).toBe(56_000)
+
+    const mate = new GameCore({ tc, now: NOW })
+    mate.moveByUci('f2f3', NOW + 1_000)
+    mate.moveByUci('e7e5', NOW + 2_000)
+    mate.moveByUci('g2g4', NOW + 3_000)
+    mate.moveByUci('d8h4', NOW + 4_000)
+    expect(mate.result).toEqual({ winner: 'b', reason: 'checkmate' })
+    expect(mate.remaining('w', NOW + 999_000)).toBe(mate.remaining('w', NOW + 4_000))
+  })
+
   it('resign loses', () => {
     const g = new GameCore({ now: NOW })
     g.resign('w')

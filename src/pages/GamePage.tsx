@@ -597,7 +597,15 @@ function OnlineGameView({
         clock={
           game.tc ? (
             <GameClock
-              getMs={() => session.core.remaining(color, Date.now()) ?? 0}
+              getMs={() => {
+                // finished game: show the server's final clock values,
+                // frozen — never keep counting down after the result
+                if (result || game.status !== 'active') {
+                  if (result?.reason === 'timeout' && result.winner !== color) return 0
+                  return color === 'w' ? game.wms : game.bms
+                }
+                return session.core.remaining(color, Date.now()) ?? 0
+              }}
               running={!result && game.status === 'active' && session.turn === color}
               lowMs={Math.min(15_000, Math.floor((game.tc.base ?? 600_000) / 6))}
             />

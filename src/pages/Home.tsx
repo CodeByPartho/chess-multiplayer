@@ -52,7 +52,7 @@ export default function Home() {
                 <button key={tc.label} className="tc-btn" onClick={() => startPairing(tc, rated)}>
                   <span className="tc-time">{tc.label}</span>
                   <span className="tc-name">
-                    {tc.inc > 0 ? `${tc.inc}s increment` : 'no increment'}
+                    {tc.inc > 0 ? `${tc.inc / 1000}s increment` : 'no increment'}
                   </span>
                 </button>
               ))}
