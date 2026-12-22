@@ -3,11 +3,12 @@ import { Link, useRoute } from '@/router'
 import { QUICK_TIME_CONTROLS, type TimeControl, type TCType } from '@/lib/chess/types'
 import { setMatchPrefs } from '@/lib/matchPrefs'
 import { loadHistory, resultForMe } from '@/lib/history'
+import { loadIdentity } from '@/lib/identity'
 import { load, save } from '@/lib/storage'
 import { Modal } from '@/components/Modal'
 import { IconBlocks, IconBolt, IconBulb, IconCalendar, IconCamera, IconChart, IconClock, IconCpu, IconDice, IconFlame, IconTarget, IconTrophy, IconUsers } from '@/components/icons'
 
-const SECTIONS: { type: TCType; label: string; icon: ReactNode }[] = [
+const SECTIONS: { type: Exclude<TCType, 'custom'>; label: string; icon: ReactNode }[] = [
   { type: 'bullet', label: 'Bullet', icon: <IconBolt size={14} /> },
   { type: 'blitz', label: 'Blitz', icon: <IconFlame size={14} /> },
   { type: 'rapid', label: 'Rapid', icon: <IconTarget size={14} /> },
@@ -21,6 +22,7 @@ export default function Home() {
   const [customMin, setCustomMin] = useState(10)
   const [customInc, setCustomInc] = useState(0)
   const history = loadHistory().slice(0, 5)
+  const ratings = loadIdentity().ratings
 
   const startPairing = (tc: TimeControl, isRated: boolean) => {
     setMatchPrefs({ tc, rated: isRated })
@@ -46,6 +48,7 @@ export default function Home() {
           <div className="tc-section" key={sec.type}>
             <div className="tc-label">
               <span>{sec.icon}</span> {sec.label}
+              <span className="tc-rating">{Math.round(ratings[sec.type].rating)}</span>
             </div>
             <div className="tc-row">
               {QUICK_TIME_CONTROLS.filter((t) => t.type === sec.type).map((tc) => (
@@ -63,7 +66,7 @@ export default function Home() {
           <div className="tc-label"><IconClock size={14} /> Custom</div>
           <div className="tc-row">
             <button className="tc-btn" onClick={() => setShowCustom(true)}>
-              <span className="tc-time">⏱</span>
+              <span className="tc-time"><IconClock size={20} /></span>
               <span className="tc-name">Set your own</span>
             </button>
           </div>
