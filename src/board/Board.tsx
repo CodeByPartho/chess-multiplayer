@@ -49,6 +49,9 @@ export interface BoardProps {
   blindfold?: boolean
   /** dim overlay (e.g. while computer thinks) */
   overlay?: React.ReactNode
+  /** fixed pixel size (mini boards in grids): skips the global fit so
+      several boards of different sizes can share one page */
+  fixedPx?: number
 }
 
 function squareToXY(square: string, orientation: PieceColor): [number, number] {
@@ -90,6 +93,7 @@ export function Board({
   className = '',
   ariaLabel = 'Chess board',
   overlay,
+  fixedPx,
 }: BoardProps) {
   const boardRef = useRef<HTMLDivElement>(null)
 
@@ -115,6 +119,7 @@ export function Board({
      panel; height only applies when the slot has a definite height
      (desktop app shell, flex-grow > 0). */
   useEffect(() => {
+    if (fixedPx) return
     const board = boardRef.current
     const parent = board?.parentElement
     if (!board || !parent) return
@@ -190,7 +195,7 @@ export function Board({
       window.removeEventListener('resize', schedule)
       cancelAnimationFrame(raf)
     }
-  }, [orientation])
+  }, [orientation, fixedPx])
 
   /* ---- keep piece instances in sync with fen ----
      reconcilePieces keeps each id glued to the same physical piece, so
@@ -535,6 +540,16 @@ export function Board({
       onKeyDown={onKeyDown}
       onBlur={() => setSelected(null)}
       data-orientation={orientation}
+      style={
+        fixedPx
+          ? ({
+              width: fixedPx,
+              height: fixedPx,
+              ['--board-px' as string]: `${fixedPx}px`,
+              ['--board-size' as string]: `${fixedPx}px`,
+            } as CSSProperties)
+          : undefined
+      }
     >
       {/* squares */}
       <div className="layer">

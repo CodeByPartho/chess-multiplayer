@@ -960,9 +960,9 @@ html[data-nav='collapsed'] .sn-account .acct-btn { justify-content: center; padd
 }
 
 /* ============ comparison strip (home) ============ */
-.compare-grid { display: flex; flex-direction: column; margin-top: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow-x: auto; }
-.cg-row { min-width: 460px; }
-.cg-row { display: grid; grid-template-columns: 1.6fr 1fr 1fr 1fr; }
+.compare-grid { display: flex; flex-direction: column; margin-top: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; width: 100%; }
+.cg-row { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); }
+.cg-row > span { min-width: 0; overflow-wrap: break-word; }
 .cg-row > span { padding: 8px 10px; font-size: 13.5px; border-top: 1px solid var(--border); }
 .cg-row:first-child > span { border-top: none; }
 .cg-head > span { font-weight: 700; background: var(--panel-2); }
@@ -970,11 +970,11 @@ html[data-nav='collapsed'] .sn-account .acct-btn { justify-content: center; padd
 .cg-label { color: var(--text-dim); }
 @media (max-width: 560px) { .cg-row > span { padding: 7px 6px; font-size: 12.5px; } }
 
-/* phones: keep the comparison table inside the card, scroll it in place */
+/* phones: the table fits the card, no sideways scroll */
 @media (max-width: 560px) {
-  .cg-row { min-width: 330px; }
   .compare { min-width: 0; }
   .compare-grid { max-width: 100%; }
+  .cg-row { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); }
 }
 
 /* type treatment: tight, heavy headings give the UI its own voice */
@@ -1002,3 +1002,46 @@ button, .btn, input, select, textarea { font-family: inherit; }
   }
   .chat-fab .fab-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 }
+
+/* ============ watch (live games) ============ */
+.watch-page { width: min(1080px, 100%); margin: 0 auto; padding: 0 4px; }
+.watch-empty { padding: 22px; text-align: left; }
+.live-badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: var(--accent); color: var(--accent-text);
+  font-size: 11px; font-weight: 800; letter-spacing: 0.08em;
+  padding: 3px 8px; border-radius: 999px;
+}
+.finished-badge {
+  display: inline-flex; align-items: center;
+  background: var(--panel-3); color: var(--text-dim);
+  font-size: 11px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
+  padding: 3px 8px; border-radius: 999px;
+}
+.watch-featured { padding: 16px; margin-bottom: 22px; }
+.watch-featured-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; font-size: 15px; }
+.watch-featured-board { display: block; width: 100%; background: none; border: 0; padding: 0; cursor: pointer; }
+.watch-board-wrap { width: 100%; display: flex; justify-content: center; }
+.watch-featured-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+.watch-turn { display: inline-flex; align-items: center; gap: 2px; font-size: 12.5px; color: var(--text-dim); font-weight: 600; }
+.watch-grid-title { font-size: 17px; margin: 0 0 12px; }
+.watch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+.watch-card {
+  display: flex; flex-direction: column; align-items: stretch; gap: 6px;
+  padding: 12px; text-align: left; cursor: pointer; font: inherit; color: inherit;
+}
+.watch-card:hover { border-color: var(--text-faint, var(--border)); }
+.watch-card-names { font-weight: 700; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.watch-card-meta { font-size: 12.5px; color: var(--text-dim); }
+@media (max-width: 560px) {
+  .watch-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .watch-featured { padding: 12px; }
+}
+
+/* ============ tournaments ============ */
+.arena-section-title { font-size: 16px; margin: 20px 0 10px; }
+.arena-countdown { font-family: var(--mono); font-size: 13px; font-weight: 700; }
+.standing-row { display: flex; gap: 10px; align-items: baseline; font-size: 14px; padding: 5px 8px; border-radius: var(--radius-sm); }
+.standing-row.me { background: var(--panel-2); outline: 1px solid var(--accent); }
+.standing-rank { width: 26px; color: var(--text-dim); font-family: var(--mono); font-size: 13px; }
+.standing-rank.top { color: var(--text); font-weight: 800; }
