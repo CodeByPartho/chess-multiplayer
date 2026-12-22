@@ -654,6 +654,10 @@ html[data-appearance='light'] .clock.active { background: #2b2926; color: #f2efe
   .tabbar { display: flex; }
   .app-main { padding-bottom: 86px; }
   .topnav nav { display: none; }
+  /* footer sits below .app-main, so it needs its own tab-bar clearance */
+  body .site-footer { padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+  /* scrollIntoView at game start must clear the sticky top bar */
+  .game-layout { scroll-margin-top: 60px; }
 
   .game-layout { grid-template-columns: minmax(0, 1fr); }
   .game-side {

@@ -283,6 +283,15 @@
 .opening-chip .eco { font-family: var(--mono); font-size: 11px; color: var(--text-faint); }
 
 /* ================= analysis editor ================= */
+.editor-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 1fr) minmax(280px, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+@media (max-width: 700px) {
+  .editor-grid { grid-template-columns: minmax(0, 1fr); }
+}
 .editor-palette {
   display: flex;
   gap: 4px;

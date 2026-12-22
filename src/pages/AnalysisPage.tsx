@@ -239,7 +239,7 @@ function Editor({ initialFen, onAnalyze, loadedGame }: { initialFen: string; onA
         </button>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(280px, 1fr) minmax(280px, 1fr)', gap: 12, alignItems: 'start' }}>
+      <div className="editor-grid">
         <div>
           <Board
             fen={mapToFen(pieces, turn, '')}
@@ -297,9 +297,9 @@ function Editor({ initialFen, onAnalyze, loadedGame }: { initialFen: string; onA
             </div>
             <div className="field">
               <label>Castling rights</label>
-              <div style={{ display: 'flex', gap: 12, fontSize: 14.5 }}>
+              <div style={{ display: 'flex', gap: 12, fontSize: 14.5, flexWrap: 'wrap' }}>
                 {(['K', 'Q', 'k', 'q'] as const).map((c) => (
-                  <label key={c} style={{ display: 'flex', gap: 5, alignItems: 'center', cursor: 'pointer' }}>
+                  <label key={c} style={{ display: 'flex', gap: 5, alignItems: 'center', cursor: 'pointer', whiteSpace: 'nowrap' }}>
                     <input
                       type="checkbox"
                       checked={castling[c]}
