@@ -172,7 +172,7 @@ export default function Home() {
         )}
 
         <section className="card compare" aria-label="How FreeChess compares">
-          <h3 style={{ fontSize: 16, marginBottom: 4 }}>FreeChess vs Chess.com vs Lichess</h3>
+          <h3 style={{ fontSize: 16, marginBottom: 4 }}>FreeChess vs Chess.com vs others</h3>
           <p style={{ color: 'var(--text-dim)', fontSize: 13.5, marginTop: 0 }}>
             What the free plans actually include. The review and puzzle features Chess.com charges for are free here.
           </p>
@@ -181,7 +181,7 @@ export default function Home() {
               <span role="columnheader"></span>
               <span role="columnheader" className="cg-us">FreeChess</span>
               <span role="columnheader">Chess.com</span>
-              <span role="columnheader">Lichess</span>
+              <span role="columnheader">Others</span>
             </div>
             {[
               ['Full engine game review', 'Free', 'Limited free', 'Free'],

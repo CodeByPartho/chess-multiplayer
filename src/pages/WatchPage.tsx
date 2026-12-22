@@ -200,7 +200,7 @@ function LichessTvSection() {
         {game &&
           (live ? <span className="live-badge">LIVE</span> : <span className="finished-badge">Finished</span>)}
         <b>Watch</b>
-        <span className="hint">Top games live from lichess.org</span>
+        <span className="hint">Top games live right now</span>
       </div>
 
       {channels.length > 0 && (
@@ -222,7 +222,7 @@ function LichessTvSection() {
       {!game &&
         (failed ? (
           <p className="hint" role="status">
-            Could not reach Lichess right now. Retrying…
+            Could not reach the live games right now. Retrying…
           </p>
         ) : (
           <p className="hint" role="status" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -267,14 +267,6 @@ function LichessTvSection() {
                 </div>
               ))}
             </div>
-            <a
-              className="btn btn-sm btn-primary"
-              href={`https://lichess.org/${game.id}`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Live from Lichess, watch on lichess.org
-            </a>
           </div>
         </div>
       )}
@@ -287,7 +279,7 @@ export function WatchPage() {
     <div className="watch-page">
       <h1 className="page-title">Watch</h1>
       <p className="hint" style={{ marginBottom: 14 }}>
-        Top games live from Lichess, updating every few seconds. Pick a channel and follow it move by move.
+        Top games live right now, updating every few seconds. Pick a channel and follow it move by move.
       </p>
       <LichessTvSection />
     </div>

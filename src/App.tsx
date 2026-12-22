@@ -46,6 +46,7 @@ const FriendsPage = lazy(() => import('./pages/FriendsPage'))
 const WatchPage = lazy(() => import('./pages/WatchPage').then((m) => ({ default: m.WatchPage })))
 const SpectatePage = lazy(() => import('./pages/WatchPage').then((m) => ({ default: m.SpectatePage })))
 const TournamentsPage = lazy(() => import('./pages/TournamentsPage'))
+const ArenaPage = lazy(() => import('./pages/ArenaPage'))
 const LeaguesPage = lazy(() => import('./pages/LeaguesPage'))
 const SimulsPage = lazy(() => import('./pages/SimulsPage'))
 const ClubsPage = lazy(() => import('./pages/ClubsPage'))
@@ -407,6 +408,8 @@ function RouteView() {
 
   let m = matchPath('/play/:gameId', path)
   if (m) return <GamePage key={m.gameId} gameId={m.gameId} />
+  m = matchPath('/tournaments/:arenaId', path)
+  if (m) return <ArenaPage key={m.arenaId} arenaId={m.arenaId} />
   m = matchPath('/watch/:gameId', path)
   if (m) return <SpectatePage key={m.gameId} gameId={m.gameId} />
   m = matchPath('/messages/:userId', path)

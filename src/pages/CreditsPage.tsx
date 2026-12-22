@@ -60,7 +60,7 @@ export default function CreditsPage() {
                 </div>
               </div>
             ))}
-            <div className="ci-note">Obtained from the open-source lichess board (lila) repository.</div>
+            <div className="ci-note">Obtained from the open-source board (lila) repository.</div>
           </div>
 
           <div className="credits-item">
@@ -77,8 +77,8 @@ export default function CreditsPage() {
             <div className="ci-license">CC0 1.0 / public dataset</div>
             <div className="ci-note">
               Opening names and ECO codes compiled from the{' '}
-              <a href="https://github.com/lichess-org/chess-openings" target="_blank" rel="noreferrer">
-                lichess-org/chess-openings
+              <a href="https://github.com/chess-openings" target="_blank" rel="noreferrer">
+                chess-openings
               </a>{' '}
               public dataset (CC0 dedication), verified move-by-move against chess.js.
             </div>

@@ -206,21 +206,35 @@ function ComputerSetup({ onStart }: { onStart: (s: ComputerSetupState) => void }
   )
 }
 
-function ComputerGame({
+export interface ArenaOpponent {
+  name: string
+  rating: number
+}
+
+export function ComputerGame({
   setup,
   onBack,
   onRematch,
+  arenaOpponent,
+  userRating,
+  onGameEnd,
+  backLabel,
 }: {
   setup: ComputerSetupState
   onBack: () => void
   onRematch: () => void
+  /** arena game: opponent presents as an arena player, no hint/takeback */
+  arenaOpponent?: ArenaOpponent
+  userRating?: number
+  onGameEnd?: (outcome: 'win' | 'draw' | 'loss') => void
+  backLabel?: string
 }) {
   const settings = useSettings()
   const identity = useMemo(() => loadIdentity(), [])
   const lvl = COMPUTER_LEVELS[setup.level - 1]
   const champ = useMemo(() => CHAMPIONS.find((c) => c.id === setup.championId) ?? null, [setup.championId])
-  const oppName = champ?.name ?? lvl.name
-  const oppElo = champ?.elo ?? lvl.elo
+  const oppName = arenaOpponent?.name ?? champ?.name ?? lvl.name
+  const oppElo = arenaOpponent?.rating ?? champ?.elo ?? lvl.elo
   const policy = useMemo(() => botPolicyFor(setup.level), [setup.level])
   const engineColor: Color = setup.userColor === 'w' ? 'b' : 'w'
 
@@ -513,11 +527,20 @@ function ComputerGame({
       startFen: s.core.startFen,
       moves: s.plies.map((p: Ply) => ({ uci: p.uci, san: p.san })),
       result: s.result,
-      white: { name: setup.userColor === 'w' ? identity.username : oppName, rating: setup.userColor === 'w' ? identity.ratings.rapid.rating : oppElo, avatarSeed: setup.userColor === 'w' ? identity.avatarSeed : oppName, flag: setup.userColor === 'w' ? identity.flag : null },
-      black: { name: setup.userColor === 'b' ? identity.username : oppName, rating: setup.userColor === 'b' ? identity.ratings.rapid.rating : oppElo, avatarSeed: setup.userColor === 'b' ? identity.avatarSeed : oppName, flag: setup.userColor === 'b' ? identity.flag : null },
+      white: { name: setup.userColor === 'w' ? identity.username : oppName, rating: setup.userColor === 'w' ? (userRating ?? identity.ratings.rapid.rating) : oppElo, avatarSeed: setup.userColor === 'w' ? identity.avatarSeed : oppName, flag: setup.userColor === 'w' ? identity.flag : null },
+      black: { name: setup.userColor === 'b' ? identity.username : oppName, rating: setup.userColor === 'b' ? (userRating ?? identity.ratings.rapid.rating) : oppElo, avatarSeed: setup.userColor === 'b' ? identity.avatarSeed : oppName, flag: setup.userColor === 'b' ? identity.flag : null },
       myColor: setup.userColor,
       date: Date.now(),
     })
+  }, [s.result]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const reportedRef = useRef(false)
+  useEffect(() => {
+    if (!arenaOpponent || !s.result || reportedRef.current) return
+    reportedRef.current = true
+    onGameEnd?.(
+      s.result.winner === null ? 'draw' : s.result.winner === setup.userColor ? 'win' : 'loss',
+    )
   }, [s.result]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const onSeek = useCallback(
@@ -566,16 +589,16 @@ function ComputerGame({
     return (
       <PlayerStrip
         top={top}
-        onTap={isEngine ? onOpponentTap : undefined}
+        onTap={isEngine && !arenaOpponent ? onOpponentTap : undefined}
         name={isEngine ? oppName : identity.username}
-        rating={isEngine ? oppElo : identity.ratings.rapid.rating}
+        rating={isEngine ? oppElo : (userRating ?? identity.ratings.rapid.rating)}
         avatarSeed={isEngine ? oppName : identity.avatarSeed}
         flag={isEngine ? null : identity.flag}
         pieceSet={settings.pieceSet}
         captured={color === 'w' ? caps.byWhite : caps.byBlack}
         active={!over && turn === color}
         thinking={isEngine && thinking}
-        subtitle={isEngine ? (champ ? champ.title : `Level ${lvl.level} · ~${lvl.elo}`) : undefined}
+        subtitle={isEngine && !arenaOpponent ? (champ ? champ.title : `Level ${lvl.level} · ~${lvl.elo}`) : undefined}
         clock={
           setup.tc ? (
             <GameClock getMs={() => s.core.remaining(color, Date.now()) ?? 0} running={!over && turn === color} lowMs={Math.min(15_000, Math.floor((setup.tc.base ?? 60000) / 6))} />
@@ -631,9 +654,7 @@ function ComputerGame({
         <div className="pane" data-pane="moves">
           <div className="side-head">
             <b>vs {oppName}</b>
-            <span>
-              level {lvl.level} · {setup.tc?.label ?? 'untimed'}
-            </span>
+            <span>{arenaOpponent ? (setup.tc?.label ?? 'untimed') : `level ${lvl.level} · ${setup.tc?.label ?? 'untimed'}`}</span>
           </div>
 
           <MoveList sans={s.sans} currentPly={s.displayPly} onSeek={(p) => s.seek(p)} />
@@ -641,12 +662,16 @@ function ComputerGame({
           <div className="game-controls">
             {!over ? (
               <>
-                <button className="btn btn-sm" onClick={requestHint} disabled={!engine || turn !== setup.userColor}>
-                  <IconBulb size={15} /> Hint
-                </button>
-                <button className="btn btn-sm" onClick={doTakeback} disabled={s.plies.length === 0}>
-                  ↩ Takeback
-                </button>
+                {!arenaOpponent && (
+                  <>
+                    <button className="btn btn-sm" onClick={requestHint} disabled={!engine || turn !== setup.userColor}>
+                      <IconBulb size={15} /> Hint
+                    </button>
+                    <button className="btn btn-sm" onClick={doTakeback} disabled={s.plies.length === 0}>
+                      ↩ Takeback
+                    </button>
+                  </>
+                )}
                 <button className="btn btn-sm" onClick={offerDraw} disabled={s.plies.length === 0}>
                   ½ Draw
                 </button>
@@ -654,6 +679,10 @@ function ComputerGame({
                   Resign
                 </button>
               </>
+            ) : arenaOpponent ? (
+              <button className="btn btn-sm btn-primary" onClick={onBack}>
+                {backLabel ?? 'Back to arena'}
+              </button>
             ) : (
               <>
                 <button className="btn btn-sm btn-primary" onClick={onRematch}>
@@ -667,9 +696,11 @@ function ComputerGame({
             <button className="btn btn-sm" onClick={() => setFlipped((f) => !f)} title="Flip board (F)">
               ⇅ Flip
             </button>
-            <button className="btn btn-sm btn-ghost" onClick={onBack}>
-              New opponent
-            </button>
+            {!arenaOpponent && (
+              <button className="btn btn-sm btn-ghost" onClick={onBack}>
+                New opponent
+              </button>
+            )}
           </div>
 
           {engineError && (
@@ -680,8 +711,17 @@ function ComputerGame({
 
           <div className="card" style={{ padding: 12 }}>
             <div style={{ fontSize: 13.5, color: 'var(--text-dim)' }}>
-              vs <b>{oppName}</b> ({champ ? champ.style : lvl.blurb}) — premoves are {settings.premoves ? 'on' : 'off'}. Right-drag to draw arrows,
-              right-click a square to mark it.
+              {arenaOpponent ? (
+                <>
+                  Arena game vs <b>{oppName}</b> ({oppElo}). Win = 2 points, draw = 1, and a win on a
+                  winning streak pays a bonus point.
+                </>
+              ) : (
+                <>
+                  vs <b>{oppName}</b> ({champ ? champ.style : lvl.blurb}) — premoves are {settings.premoves ? 'on' : 'off'}. Right-drag to draw arrows,
+                  right-click a square to mark it.
+                </>
+              )}
             </div>
           </div>
 

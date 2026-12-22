@@ -57,6 +57,7 @@ function fmtCountdown(ms: number): string {
  * 60s, paused while the tab is hidden, last good data kept on failure.
  */
 function LichessTournamentsSection() {
+  const { navigate } = useRoute()
   const [data, setData] = useState<LichessTournamentLists | null>(null)
   const [failed, setFailed] = useState(false)
   const [now, setNow] = useState(() => Date.now())
@@ -106,14 +107,19 @@ function LichessTournamentsSection() {
         )}
         {kind === 'finished' && <span className="hint">finished</span>}
         <span style={{ marginLeft: 'auto' }}>
-          <a
-            className="btn btn-sm btn-primary"
-            href={`https://lichess.org/tournament/${t.id}`}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {kind === 'finished' ? 'View on Lichess' : 'Play on Lichess'}
-          </a>
+          {kind === 'finished' ? (
+            <button
+              className="btn btn-sm"
+              disabled={!localStorage.getItem(`fc.arena.${t.id}`)}
+              onClick={() => navigate(`/tournaments/${t.id}`)}
+            >
+              {localStorage.getItem(`fc.arena.${t.id}`) ? 'View standings' : 'Finished'}
+            </button>
+          ) : (
+            <button className="btn btn-sm btn-primary" onClick={() => navigate(`/tournaments/${t.id}`)}>
+              {kind === 'upcoming' ? 'Enter lobby' : 'Play'}
+            </button>
+          )}
         </span>
       </div>
       <p className="hint" style={{ margin: '8px 0 0' }}>
@@ -138,19 +144,20 @@ function LichessTournamentsSection() {
     <section aria-label="Tournaments">
       <h2 className="arena-section-title">Tournaments</h2>
       <p className="hint" style={{ marginBottom: 14 }}>
-        Tournaments live from lichess.org. Joining and playing happens on Lichess.
+        Arena tournaments running right now. Enter one and play your games here: win = 2 points,
+        draw = 1, and a win on a winning streak pays a bonus point.
       </p>
       {!data &&
         (failed ? (
           <p className="hint" role="status">
-            Could not reach Lichess right now. Retrying…
+            Could not reach the tournaments right now. Retrying…
           </p>
         ) : (
           <p className="hint" role="status" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span className="spinner" aria-hidden="true" /> Loading tournaments…
           </p>
         ))}
-      {data && failed && <p className="hint">Showing the last update from Lichess. Retrying…</p>}
+      {data && failed && <p className="hint">Showing the last update. Retrying…</p>}
       {groups.map(
         (g) =>
           g.items.length > 0 && (
